@@ -1,10 +1,9 @@
 import os
 import random
+import uuid
 import edge_tts
 
 VOICE_DIR = os.path.join(os.path.dirname(__file__), "voice_cache")
-os.makedirs(VOICE_DIR, exist_ok=True)
-
 VOICE = "en-US-AndrewMultilingualNeural"
 
 REMINDER_PHRASES = [
@@ -38,15 +37,16 @@ REMINDER_PHRASES = [
 
 def get_random_phrase(name=None):
     phrase = random.choice(REMINDER_PHRASES)
-    if name:
-        phrase = f"{name}, {phrase[0].lower()}{phrase[1:]}"
+    clean_name = " ".join(str(name).split()) if name else ""
+    if clean_name:
+        phrase = f"{clean_name}, {phrase[0].lower()}{phrase[1:]}"
     return phrase
 
 
-async def generate_voice(name=None, lang="en"):
+async def generate_voice(name=None):
+    os.makedirs(VOICE_DIR, exist_ok=True)
     text = get_random_phrase(name)
-    filename = f"reminder_{random.randint(10000, 99999)}.mp3"
-    filepath = os.path.join(VOICE_DIR, filename)
+    filepath = os.path.join(VOICE_DIR, f"reminder_{uuid.uuid4().hex}.mp3")
     communicate = edge_tts.Communicate(text, VOICE)
     await communicate.save(filepath)
     return filepath

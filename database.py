@@ -40,10 +40,12 @@ def init_db() -> None:
                 target_group_id INTEGER
             );
         """)
-        try:
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(active_reminders)").fetchall()
+        }
+        if "custom_message" not in cols:
             conn.execute("ALTER TABLE active_reminders ADD COLUMN custom_message TEXT DEFAULT ''")
-        except sqlite3.OperationalError:
-            pass
         conn.commit()
 
 
@@ -69,9 +71,13 @@ def add_group(chat_id, title) -> None:
 def set_reminder(chat_id, days, post_times=3, custom_message="") -> None:
     with closing(get_connection()) as conn:
         conn.execute(
-            """INSERT OR REPLACE INTO active_reminders
+            """INSERT INTO active_reminders
                (chat_id, days, post_times, custom_message, last_post_date)
-               VALUES (?, ?, ?, ?, '')""",
+               VALUES (?, ?, ?, ?, '')
+               ON CONFLICT(chat_id) DO UPDATE SET
+                   days = excluded.days,
+                   post_times = excluded.post_times,
+                   custom_message = excluded.custom_message""",
             (chat_id, days, post_times, custom_message),
         )
         conn.commit()

@@ -11,3 +11,5 @@ Telegram study reminder bot built with Hydrogram, `edge-tts`, and SQLite.
 - **Group Mentions**: Mentions non-bot group members and pins reminder messages when permitted.
 - **DM Controls**: Admins can set a default group and trigger reminders or broadcasts from private chat.
 - **SQLite Storage**: Tracks users, groups, active schedules, and admin preferences locally.
+
+> **Note**: Default phrases in `voice.py` use blunt/profane roast-style humor. Customize `REMINDER_PHRASES` before deploying to public groups.
