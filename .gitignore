@@ -1,0 +1,12 @@
+.env
+*.session
+*.session-journal
+*.session-shm
+*.session-wal
+*.db
+*.db-shm
+*.db-wal
+voice_cache/
+__pycache__/
+*.pyc
+.pytest_cache/
