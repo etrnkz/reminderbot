@@ -1,4 +1,5 @@
 import asyncio
+from functools import lru_cache
 import logging
 import os
 from datetime import date, datetime
@@ -23,23 +24,26 @@ from database import (
     update_last_post_date,
     update_reminder_days,
 )
-from voice import generate_voice
+from voice import cleanup_cache, generate_voice
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 CAPTION_LIMIT = 1024
+TTS_TIMEOUT = 30
+DM_CONCURRENCY = 4
 BOT_COMMANDS = ["start", "post", "stop", "status", "stats", "setgroup", "broadcast", "cancel", "test"]
 
 broadcast_waiting: dict[int, int] = {}
 app: Client | None = None
 
 
-def generate_post_times(times_per_day: int) -> list[str]:
+@lru_cache(maxsize=32)
+def generate_post_times(times_per_day: int) -> tuple[str, ...]:
     count = max(1, min(24, int(times_per_day)))
     if count == 1:
-        return ["12:00"]
-    return [f"{(i * 24) // count:02d}:00" for i in range(count)]
+        return ("12:00",)
+    return tuple(f"{(i * 24) // count:02d}:00" for i in range(count))
 
 
 def _truncate_caption(text: str, limit: int = CAPTION_LIMIT) -> str:
@@ -321,7 +325,7 @@ async def post_reminder(chat_id, remaining_days, custom_message="") -> bool:
     voice_file = None
     group_sent = False
     try:
-        voice_file = await asyncio.wait_for(generate_voice(), timeout=30)
+        voice_file = await asyncio.wait_for(generate_voice(), timeout=TTS_TIMEOUT)
         sent = await safe_send(chat_id, voice=voice_file, caption=text)
         if sent:
             group_sent = True
@@ -336,22 +340,28 @@ async def post_reminder(chat_id, remaining_days, custom_message="") -> bool:
         _cleanup_file(voice_file)
 
     started = {u["user_id"] for u in get_all_users()}
-    for user_obj in members:
-        if user_obj.id not in started:
-            continue
-        pv = None
-        try:
-            pv = await asyncio.wait_for(generate_voice(name=user_obj.first_name), timeout=30)
-            await safe_send(
-                user_obj.id,
-                voice=pv,
-                caption=f"{user_obj.first_name}, time to study!",
-            )
-        except Exception as e:
-            logger.warning(f"Personal voice failed for {user_obj.id}: {e}")
-        finally:
-            _cleanup_file(pv)
-        await asyncio.sleep(0.5)
+    targets = [u for u in members if u.id in started]
+    if targets:
+        sem = asyncio.Semaphore(DM_CONCURRENCY)
+
+        async def _send_personal(user_obj):
+            async with sem:
+                pv = None
+                try:
+                    pv = await asyncio.wait_for(
+                        generate_voice(name=user_obj.first_name), timeout=TTS_TIMEOUT
+                    )
+                    await safe_send(
+                        user_obj.id,
+                        voice=pv,
+                        caption=f"{user_obj.first_name}, time to study!",
+                    )
+                except Exception as e:
+                    logger.warning(f"Personal voice failed for {user_obj.id}: {e}")
+                finally:
+                    _cleanup_file(pv)
+
+        await asyncio.gather(*(_send_personal(u) for u in targets), return_exceptions=True)
 
     return group_sent
 
@@ -412,15 +422,19 @@ def create_app() -> Client:
         api_hash=API_HASH,
         bot_token=BOT_TOKEN,
     )
-    client.add_handler(MessageHandler(start_cmd, filters.command("start")))
-    client.add_handler(MessageHandler(post_cmd, filters.command("post")))
-    client.add_handler(MessageHandler(stop_cmd, filters.command("stop")))
-    client.add_handler(MessageHandler(status_cmd, filters.command(["status", "stats"])))
-    client.add_handler(MessageHandler(setgroup_cmd, filters.command("setgroup") & filters.group))
-    client.add_handler(MessageHandler(broadcast_cmd, filters.command("broadcast")))
-    client.add_handler(MessageHandler(cancel_cmd, filters.command("cancel")))
-    client.add_handler(MessageHandler(test_cmd, filters.command("test")))
-    client.add_handler(MessageHandler(handle_broadcast_message, ~filters.command(BOT_COMMANDS)))
+    handlers = (
+        (start_cmd, filters.command("start")),
+        (post_cmd, filters.command("post")),
+        (stop_cmd, filters.command("stop")),
+        (status_cmd, filters.command(["status", "stats"])),
+        (setgroup_cmd, filters.command("setgroup") & filters.group),
+        (broadcast_cmd, filters.command("broadcast")),
+        (cancel_cmd, filters.command("cancel")),
+        (test_cmd, filters.command("test")),
+        (handle_broadcast_message, ~filters.command(BOT_COMMANDS)),
+    )
+    for fn, flt in handlers:
+        client.add_handler(MessageHandler(fn, flt))
     return client
 
 
@@ -428,6 +442,7 @@ async def main():
     global app
     if not API_ID or not API_HASH or not BOT_TOKEN:
         raise SystemExit("Missing API_ID, API_HASH, or BOT_TOKEN in .env")
+    cleanup_cache()
     init_db()
     app = create_app()
     logger.info(f"Admins: {ADMIN_IDS} | Target: {TARGET_DATE}")

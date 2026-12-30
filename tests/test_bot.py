@@ -21,9 +21,9 @@ def test_config_parsing():
 
 
 def test_generate_post_times():
-    assert main.generate_post_times(0) == ["12:00"]
-    assert main.generate_post_times(1) == ["12:00"]
-    assert main.generate_post_times(3) == ["00:00", "08:00", "16:00"]
+    assert main.generate_post_times(0) == ("12:00",)
+    assert main.generate_post_times(1) == ("12:00",)
+    assert main.generate_post_times(3) == ("00:00", "08:00", "16:00")
     assert len(main.generate_post_times(5)) == 5
     assert len(set(main.generate_post_times(13))) == 13
     assert len(main.generate_post_times(50)) == 24

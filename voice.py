@@ -46,6 +46,17 @@ def get_random_phrase(name=None):
     return phrase
 
 
+def cleanup_cache() -> None:
+    if not os.path.isdir(VOICE_DIR):
+        return
+    for name in os.listdir(VOICE_DIR):
+        if name.endswith(".mp3"):
+            try:
+                os.remove(os.path.join(VOICE_DIR, name))
+            except OSError:
+                pass
+
+
 async def generate_voice(name=None):
     os.makedirs(VOICE_DIR, exist_ok=True)
     text = get_random_phrase(name)
