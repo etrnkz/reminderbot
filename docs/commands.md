@@ -8,4 +8,5 @@
 | `/status`, `/stats` | Show remaining days and daily schedule for the current group |
 | `/setgroup` | Set the current group as your default target for `/post` from DM (admin) |
 | `/broadcast` | Send a follow-up message to all registered users (admin) |
+| `/cancel` | Cancel a pending `/broadcast` (admin) |
 | `/test` | Send a one-off test voice reminder immediately (admin) |

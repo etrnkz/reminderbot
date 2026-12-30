@@ -14,14 +14,18 @@ def _parse_int(value: str, default: int = 0) -> int:
 
 def _parse_admin_ids(raw: str) -> list[int]:
     ids = []
+    seen = set()
     for part in (raw or "").split(","):
         part = part.strip()
         if not part:
             continue
         try:
-            ids.append(int(part))
+            uid = int(part)
         except ValueError:
             continue
+        if uid not in seen:
+            seen.add(uid)
+            ids.append(uid)
     return ids
 
 

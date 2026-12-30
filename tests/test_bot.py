@@ -15,7 +15,7 @@ import voice  # noqa: E402
 def test_config_parsing():
     assert config._parse_int("abc", 0) == 0
     assert config._parse_int("42", 0) == 42
-    assert config._parse_admin_ids("123, --456, bad, 789") == [123, 789]
+    assert config._parse_admin_ids("123, --456, bad, 789, 123") == [123, 789]
     assert config.parse_target_date("2027-01-15") == date(2027, 1, 15)
     assert config.parse_target_date("invalid") == date(2026, 6, 2)
 
@@ -32,6 +32,20 @@ def test_generate_post_times():
 def test_truncate_caption():
     assert main._truncate_caption("short") == "short"
     assert len(main._truncate_caption("a" * 2000)) == main.CAPTION_LIMIT
+    assert main._truncate_caption("abcdef", limit=2) == "ab"
+
+
+def test_build_caption_preserves_message_and_tags():
+    mentions = [f'<a href="tg://user?id={i}">User{i}</a>' for i in range(60)]
+    cap = main._build_caption("Header", mentions, "Custom note")
+    assert "Custom note" in cap
+    assert len(cap) <= main.CAPTION_LIMIT
+    assert cap.count("<a ") == cap.count("</a>")
+
+
+def test_get_random_phrase_preserves_pronoun_i(monkeypatch):
+    monkeypatch.setattr(voice.random, "choice", lambda seq: "I swear study now!")
+    assert voice.get_random_phrase("Alex") == "Alex, I swear study now!"
 
 
 def test_get_random_phrase_strips_newlines():

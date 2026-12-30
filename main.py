@@ -43,7 +43,34 @@ def generate_post_times(times_per_day: int) -> list[str]:
 
 
 def _truncate_caption(text: str, limit: int = CAPTION_LIMIT) -> str:
-    return text if len(text) <= limit else text[: limit - 3] + "..."
+    if len(text) <= limit:
+        return text
+    if limit <= 3:
+        return text[:limit]
+    return text[: limit - 3] + "..."
+
+
+def _build_caption(header: str, mentions: list[str], custom_message: str = "", limit: int = CAPTION_LIMIT) -> str:
+    body = header
+    if custom_message:
+        body += f"\n\n{custom_message}"
+    if not mentions:
+        return _truncate_caption(body, limit)
+    parts = [body, ""]
+    base = "\n".join(parts)
+    if len(base) >= limit:
+        return _truncate_caption(body, limit)
+    added = []
+    current_len = len(base)
+    for mention in mentions:
+        extra = len(mention) + (1 if added else 0)
+        if current_len + extra > limit:
+            break
+        added.append(mention)
+        current_len += extra
+    if not added:
+        return _truncate_caption(body, limit)
+    return base + " ".join(added)
 
 
 def _cleanup_file(path: str | None) -> None:
@@ -102,7 +129,8 @@ async def start_cmd(client: Client, message: Message):
         f"• /status or /stats — Check reminder status\n"
         f"• /setgroup — Save this group for /post from DMs (admin)\n"
         f"• /broadcast — Send a message to all users (admin)\n"
-        f"• /cancel — Cancel pending broadcast (admin)"
+        f"• /cancel — Cancel pending broadcast (admin)\n"
+        f"• /test — Send a test reminder now (admin)"
     )
     await message.reply_text(text)
 
@@ -124,16 +152,17 @@ async def post_cmd(client: Client, message: Message):
     else:
         add_group(chat.id, chat.title or "")
 
+    args = message.command or []
     try:
-        start_month = int(message.command[1])
-        end_day = int(message.command[2])
-        times_per_day = int(message.command[3])
+        start_month = int(args[1])
+        end_day = int(args[2])
+        times_per_day = int(args[3])
     except (IndexError, ValueError):
         return await message.reply_text(
             "Usage: /post <start_month> <end_day> <times_per_day> [message]"
         )
 
-    custom_message = " ".join(message.command[4:]) if len(message.command) > 4 else ""
+    custom_message = " ".join(args[4:]) if len(args) > 4 else ""
 
     if not (1 <= start_month <= 12):
         return await message.reply_text("Start month must be 1-12.")
@@ -189,7 +218,7 @@ async def status_cmd(client: Client, message: Message):
     lines = [
         "Reminders active:",
         f"• Days left: {reminder['days']}",
-        f"• Times: {', '.join(times)} ({reminder['post_times']}x daily)",
+        f"• Times: {', '.join(times)} ({len(times)}x daily)",
     ]
     if reminder["custom_message"]:
         lines.append(f"• Message: {reminder['custom_message']}")
@@ -244,16 +273,19 @@ async def test_cmd(client: Client, message: Message):
 
     status = await message.reply_text("Sending test reminder...")
     target = parse_target_date(TARGET_DATE)
-    days_left = (target - date.today()).days
+    days_left = max(0, (target - date.today()).days)
     voice_file = None
     try:
-        voice_file = await generate_voice()
+        voice_file = await asyncio.wait_for(generate_voice(), timeout=30)
         text = (
             f"TEST REMINDER\n{days_left} day(s) until {target.strftime('%b %d')}!\n\n"
             f"{user.mention}\n\nTime to hit the books!"
         )
         sent = await safe_send(message.chat.id, voice=voice_file, caption=text)
-        if sent and await is_group(message.chat.id):
+        if not sent:
+            await status.edit_text("Test failed: could not send voice reminder.")
+            return
+        if await is_group(message.chat.id):
             try:
                 await sent.pin(disable_notification=True)
             except Exception:
@@ -266,7 +298,7 @@ async def test_cmd(client: Client, message: Message):
         _cleanup_file(voice_file)
 
 
-async def post_reminder(chat_id, remaining_days, custom_message=""):
+async def post_reminder(chat_id, remaining_days, custom_message="") -> bool:
     members = []
     try:
         async for member in app.get_chat_members(chat_id):
@@ -275,27 +307,29 @@ async def post_reminder(chat_id, remaining_days, custom_message=""):
                 members.append(u)
     except Exception as e:
         logger.error(f"Members fetch failed for {chat_id}: {e}")
-        return
+        return False
 
     if not members:
         logger.warning(f"No members in {chat_id}")
-        return
+        return False
 
     target_label = parse_target_date(TARGET_DATE).strftime("%b %d")
-    mentions = " ".join(u.mention for u in members)
-    text = f"STUDY REMINDER!\nOnly {remaining_days} day(s) until {target_label}!\n\n{mentions}\n\nTime to hit the books!"
-    if custom_message:
-        text += f"\n\n{custom_message}"
+    header = f"STUDY REMINDER!\nOnly {remaining_days} day(s) until {target_label}!\nTime to hit the books!"
+    mentions = [u.mention for u in members]
+    text = _build_caption(header, mentions, custom_message)
 
     voice_file = None
+    group_sent = False
     try:
-        voice_file = await generate_voice()
+        voice_file = await asyncio.wait_for(generate_voice(), timeout=30)
         sent = await safe_send(chat_id, voice=voice_file, caption=text)
-        if sent and await is_group(chat_id):
-            try:
-                await sent.pin(disable_notification=True)
-            except Exception:
-                pass
+        if sent:
+            group_sent = True
+            if await is_group(chat_id):
+                try:
+                    await sent.pin(disable_notification=True)
+                except Exception:
+                    pass
     except Exception as e:
         logger.error(f"Group voice reminder failed for {chat_id}: {e}")
     finally:
@@ -307,7 +341,7 @@ async def post_reminder(chat_id, remaining_days, custom_message=""):
             continue
         pv = None
         try:
-            pv = await generate_voice(name=user_obj.first_name)
+            pv = await asyncio.wait_for(generate_voice(name=user_obj.first_name), timeout=30)
             await safe_send(
                 user_obj.id,
                 voice=pv,
@@ -318,6 +352,20 @@ async def post_reminder(chat_id, remaining_days, custom_message=""):
         finally:
             _cleanup_file(pv)
         await asyncio.sleep(0.5)
+
+    return group_sent
+
+
+async def _dispatch_reminder(r, today_str: str):
+    chat_id = r["chat_id"]
+    sent = await post_reminder(chat_id, r["days"], r["custom_message"] or "")
+    if sent and r["last_post_date"] != today_str:
+        new_days = r["days"] - 1
+        if new_days <= 0:
+            remove_reminder(chat_id)
+        else:
+            update_reminder_days(chat_id, new_days)
+        update_last_post_date(chat_id, today_str)
 
 
 async def scheduler_loop():
@@ -336,6 +384,7 @@ async def scheduler_loop():
             current = now.strftime("%H:%M")
             today_str = today.isoformat()
             cal_rem = max(0, (target - today).days)
+            due = []
 
             for r in get_all_reminders():
                 chat_id = r["chat_id"]
@@ -344,18 +393,12 @@ async def scheduler_loop():
                     continue
                 if r["days"] <= 0 or cal_rem <= 0:
                     continue
-
                 last_posted_minute[chat_id] = (today_str, current)
                 logger.info(f"Posting at {current} for chat {chat_id}")
-                await post_reminder(chat_id, r["days"], r["custom_message"] or "")
+                due.append(_dispatch_reminder(r, today_str))
 
-                if r["last_post_date"] != today_str:
-                    new_days = r["days"] - 1
-                    if new_days <= 0:
-                        remove_reminder(chat_id)
-                    else:
-                        update_reminder_days(chat_id, new_days)
-                    update_last_post_date(chat_id, today_str)
+            if due:
+                await asyncio.gather(*due, return_exceptions=True)
         except Exception as e:
             logger.error(f"Scheduler error: {e}")
 
@@ -383,6 +426,8 @@ def create_app() -> Client:
 
 async def main():
     global app
+    if not API_ID or not API_HASH or not BOT_TOKEN:
+        raise SystemExit("Missing API_ID, API_HASH, or BOT_TOKEN in .env")
     init_db()
     app = create_app()
     logger.info(f"Admins: {ADMIN_IDS} | Target: {TARGET_DATE}")

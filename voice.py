@@ -39,7 +39,10 @@ def get_random_phrase(name=None):
     phrase = random.choice(REMINDER_PHRASES)
     clean_name = " ".join(str(name).split()) if name else ""
     if clean_name:
-        phrase = f"{clean_name}, {phrase[0].lower()}{phrase[1:]}"
+        if phrase.startswith(("I ", "I'")):
+            phrase = f"{clean_name}, {phrase}"
+        else:
+            phrase = f"{clean_name}, {phrase[0].lower()}{phrase[1:]}"
     return phrase
 
 
